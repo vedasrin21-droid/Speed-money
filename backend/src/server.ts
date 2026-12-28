@@ -128,6 +128,6 @@ async function bootstrap() {
       res.sendFile(path.join(frontendDist, "index.html"));
     });
   }
-  app.listen(port, () => console.log(`SpeedMoney API listening on ${port}`));
+  app.listen(port, "0.0.0.0", () => console.log(`SpeedMoney API listening on 0.0.0.0:${port}`));
 }
 bootstrap().catch(err => { console.error(err); process.exit(1); });
