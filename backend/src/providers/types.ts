@@ -3,6 +3,7 @@ export type VerificationInput = {
   applicationId: string;
   consent: boolean;
   aadhaarLast4?: string;
+  digilockerSessionId?: string;
   pan?: string;
   fullName?: string;
   dateOfBirth?: string;

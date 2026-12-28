@@ -1,4 +1,5 @@
 import "dotenv/config";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import express from "express";
@@ -11,6 +12,7 @@ import { z } from "zod";
 import { prisma } from "./db";
 import { requireAuth, requireAdmin, signToken } from "./auth";
 import { provider } from "./providers";
+import { LiveProvider } from "./providers/live";
 import { VerificationKind } from "./providers/types";
 
 const app = express();
@@ -57,6 +59,15 @@ app.post("/api/auth/register", async (req, res) => {
 
 app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: req.user }));
 
+app.post("/api/applications/guest", async (_req, res) => {
+  const suffix = crypto.randomBytes(8).toString("hex");
+  const email = `guest_${suffix}@guest.speedmoney.local`;
+  const passwordHash = await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 10);
+  const user = await prisma.user.create({ data: { email, passwordHash, role: "CUSTOMER" } });
+  const application = await prisma.application.create({ data: { userId: user.id } });
+  const token = signToken({ id: user.id, email: user.email, role: user.role });
+  res.status(201).json({ ...application, token });
+});
 app.post("/api/applications", requireAuth, async (req, res) => {
   const application = await prisma.application.create({ data: { userId: req.user!.id } });
   res.status(201).json(application);
@@ -64,6 +75,26 @@ app.post("/api/applications", requireAuth, async (req, res) => {
 app.get("/api/applications/me", requireAuth, async (req, res) => {
   const rows = await prisma.application.findMany({ where: { userId: req.user!.id }, include: { verifications: true }, orderBy: { createdAt: "desc" } });
   res.json(rows);
+});
+
+app.post("/api/verifications/aadhaar/digilocker/init", requireAuth, async (req, res) => {
+  const parsed = z.object({
+    applicationId: z.string().min(1),
+    consent: z.literal(true),
+    redirectUrl: z.string().url()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Valid applicationId, consent, and redirectUrl are required" });
+  const application = await prisma.application.findFirst({ where: { id: parsed.data.applicationId, userId: req.user!.id } });
+  if (!application) return res.status(404).json({ error: "Application not found" });
+  if (!(provider instanceof LiveProvider)) {
+    return res.json({ simulated: true, mode: "SIMULATED" });
+  }
+  try {
+    const session = await provider.initDigilockerSession(parsed.data.redirectUrl);
+    res.json({ ...session, mode: "SANDBOX" });
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : "DigiLocker initialization failed" });
+  }
 });
 
 const kindMap: Record<string, VerificationKind> = { aadhaar: "aadhaar", pan: "pan", cibil: "cibil", bank: "bank" };
@@ -74,6 +105,7 @@ app.post("/api/verifications/:type", requireAuth, async (req, res) => {
   const schema = z.object({
     applicationId: z.string().min(1), consent: z.literal(true),
     aadhaarLast4: z.string().regex(/^\d{4}$/).optional(),
+    digilockerSessionId: z.string().min(1).max(120).optional(),
     pan: z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/).optional(),
     fullName: z.string().min(2).max(100).optional(),
     dateOfBirth: z.string().optional(),

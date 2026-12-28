@@ -16,12 +16,14 @@ export class LiveProvider implements VerificationProvider {
   private tokenExpiresAt = 0;
 
   private getConfig() {
-    const base = process.env.PROVIDER_BASE_URL;
     const key = process.env.PROVIDER_API_KEY;
     const secret = process.env.PROVIDER_API_SECRET;
-    if (!base || !key || !secret) {
-      throw new Error("Live provider is not configured. Set PROVIDER_BASE_URL, PROVIDER_API_KEY, and PROVIDER_API_SECRET.");
+    if (!key || !secret) {
+      throw new Error("Live provider is not configured. Set PROVIDER_API_KEY and PROVIDER_API_SECRET.");
     }
+    const base =
+      process.env.PROVIDER_BASE_URL ||
+      (key.startsWith("key_live_") ? "https://api.sandbox.co.in" : "https://test-api.sandbox.co.in");
     return { base, key, secret };
   }
 
@@ -48,24 +50,100 @@ export class LiveProvider implements VerificationProvider {
     return this.cachedToken;
   }
 
+  private async authHeaders() {
+    const { base, key, secret } = this.getConfig();
+    const token = await this.getAccessToken(base, key, secret);
+    return {
+      base,
+      headers: {
+        authorization: token,
+        "x-api-key": key,
+        "x-api-version": "1.0",
+        "content-type": "application/json",
+      } as Record<string, string>,
+    };
+  }
+
+  async initDigilockerSession(redirectUrl: string) {
+    const { base, headers } = await this.authHeaders();
+    const initPath = process.env.PROVIDER_AADHAAR_PATH || "/kyc/digilocker/sessions/init";
+    const res = await fetch(new URL(initPath, base), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        "@entity": "in.co.sandbox.kyc.digilocker.session.request",
+        flow: "signin",
+        redirect_url: redirectUrl,
+        doc_types: ["aadhaar"],
+        options: { verification_method: ["aadhaar"] },
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    const json = (await res.json().catch(() => ({}))) as any;
+    if (!res.ok || !json?.data?.session_id || !json?.data?.authorization_url) {
+      throw new Error(`DigiLocker init failed (HTTP ${res.status})${json?.message ? `: ${json.message}` : ""}`);
+    }
+    return {
+      sessionId: String(json.data.session_id),
+      authorizationUrl: String(json.data.authorization_url),
+      transactionId: json.transaction_id ? String(json.transaction_id) : undefined,
+    };
+  }
+
   async verify(kind: VerificationKind, input: VerificationInput): Promise<ProviderResult> {
     if (!input.consent) throw new Error("Explicit consent is required");
-    const { base, key, secret } = this.getConfig();
 
-    if (kind === "aadhaar") {
-      throw new Error("Aadhaar live verification requires a DigiLocker/UIDAI-approved OTP flow; demo mode only collects the last 4 digits.");
-    }
     if (kind === "cibil") {
       throw new Error("Credit bureau (CIBIL) live verification is not offered by Sandbox.co.in and requires an authorized bureau partner.");
     }
 
-    const token = await this.getAccessToken(base, key, secret);
-    const headers: Record<string, string> = {
-      authorization: token,
-      "x-api-key": key,
-      "x-api-version": "1.0",
-      "content-type": "application/json",
-    };
+    const { base, headers } = await this.authHeaders();
+
+    if (kind === "aadhaar") {
+      if (!input.digilockerSessionId) {
+        throw new Error("Start DigiLocker verification first to obtain a verified Aadhaar session.");
+      }
+      const sid = encodeURIComponent(input.digilockerSessionId);
+      const statusRes = await fetch(new URL(`/kyc/digilocker/sessions/${sid}/status`, base), {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
+      const statusJson = (await statusRes.json().catch(() => ({}))) as any;
+      if (!statusRes.ok) {
+        throw new Error(`DigiLocker status failed (HTTP ${statusRes.status})${statusJson?.message ? `: ${statusJson.message}` : ""}`);
+      }
+      const sessionStatus = String(statusJson?.data?.status || "").toLowerCase();
+      if (sessionStatus && !["succeeded", "completed", "authorized", "success"].includes(sessionStatus)) {
+        return {
+          status: "FAILED",
+          summary: `DigiLocker session status: ${statusJson?.data?.status || "incomplete"}`,
+          maskedSubject: "DigiLocker Aadhaar",
+          providerRef: statusJson.transaction_id ? String(statusJson.transaction_id).slice(0, 100) : undefined,
+          mode: "SANDBOX",
+        };
+      }
+      const docRes = await fetch(new URL(`/kyc/digilocker/sessions/${sid}/documents/aadhaar`, base), {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
+      const docJson = (await docRes.json().catch(() => ({}))) as any;
+      if (!docRes.ok) {
+        throw new Error(`DigiLocker Aadhaar fetch failed (HTTP ${docRes.status})${docJson?.message ? `: ${docJson.message}` : ""}`);
+      }
+      const docData = docJson?.data || {};
+      const uid = typeof docData.uid === "string" ? docData.uid : typeof docData.aadhaar_number === "string" ? docData.aadhaar_number : "";
+      const last4 = uid.replace(/\D/g, "").slice(-4);
+      const holderName = typeof docData.name === "string" ? docData.name.slice(0, 80) : "";
+      return {
+        status: "VERIFIED",
+        summary: `Aadhaar verified via DigiLocker${holderName ? ` (${holderName})` : ""}`.slice(0, 500),
+        maskedSubject: last4 ? `XXXX-XXXX-${last4}` : "DigiLocker Aadhaar",
+        providerRef: docJson.transaction_id ? String(docJson.transaction_id).slice(0, 100) : undefined,
+        mode: "SANDBOX",
+      };
+    }
 
     if (kind === "pan") {
       if (!input.pan || !input.fullName || !input.dateOfBirth) {
