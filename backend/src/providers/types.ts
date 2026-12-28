@@ -7,6 +7,7 @@ export type VerificationInput = {
   fullName?: string;
   dateOfBirth?: string;
   bankAccountLast4?: string;
+  bankAccountNumber?: string;
   ifsc?: string;
 };
 export type ProviderResult = {

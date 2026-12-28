@@ -78,6 +78,7 @@ app.post("/api/verifications/:type", requireAuth, async (req, res) => {
     fullName: z.string().min(2).max(100).optional(),
     dateOfBirth: z.string().optional(),
     bankAccountLast4: z.string().regex(/^\d{4}$/).optional(),
+    bankAccountNumber: z.string().regex(/^\d{6,20}$/).optional(),
     ifsc: z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/).optional()
   });
   const parsed = schema.safeParse(req.body);

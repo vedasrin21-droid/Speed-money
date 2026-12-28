@@ -57,7 +57,7 @@ You can deploy this repository as a **single Railway service** (recommended) or 
    - `JWT_SECRET=<at-least-32-random-characters>`
    - `ADMIN_EMAIL=<your-admin-email>`
    - `ADMIN_PASSWORD=<strong-password-at-least-12-chars>`
-   - `VERIFICATION_MODE=mock`
+   - `VERIFICATION_MODE=mock` (or `live` with `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `PROVIDER_API_SECRET` for Sandbox.co.in PAN & bank penniless verification)
 3. Railway uses the root `railway.json` and `package.json` to build both `backend` and `frontend`, run `prisma migrate deploy`, and serve both the React app and `/api/*` from Express.
 
 ### Option 2: Separate backend & frontend services
