@@ -2,6 +2,7 @@ import "dotenv/config";
 import fs from "fs";
 import path from "path";
 import express from "express";
+import "express-async-errors";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
@@ -128,6 +129,12 @@ async function bootstrap() {
       res.sendFile(path.join(frontendDist, "index.html"));
     });
   }
+  app.use((err: Error & { status?: number }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    console.error(err);
+    const status = err.status ?? 500;
+    res.status(status).json({ error: status < 500 ? "Invalid request" : "Something went wrong" });
+  });
   app.listen(port, "0.0.0.0", () => console.log(`SpeedMoney API listening on 0.0.0.0:${port}`));
 }
 bootstrap().catch(err => { console.error(err); process.exit(1); });

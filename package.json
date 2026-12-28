@@ -4,6 +4,6 @@
   "private": true,
   "scripts": {
     "build": "npm --prefix backend install --include=dev && npm --prefix backend run build && npm --prefix frontend install --include=dev && npm --prefix frontend run build",
-    "start": "npm --prefix backend exec -- prisma migrate deploy && npm --prefix backend start"
+    "start": "npm --prefix backend exec -- prisma migrate deploy --schema backend/prisma/schema.prisma && npm --prefix backend start"
   }
 }
